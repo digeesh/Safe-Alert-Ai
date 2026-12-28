@@ -106,6 +106,12 @@ def phone(value):
         abort(400, "Enter a phone number in international format, such as +15551234567")
     return value
 
+def public_origin():
+    # Render terminates TLS before forwarding to the WSGI server. Its internal
+    # request scheme can therefore be HTTP even for a public HTTPS request.
+    configured = os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL")
+    return (configured or request.host_url).rstrip("/")
+
 limits = defaultdict(deque)
 limit_lock = threading.Lock()
 @app.before_request
@@ -123,7 +129,7 @@ def guard():
             q.append(time.monotonic())
         if request.method in ("POST", "PUT", "DELETE") and request.path != "/api/sms/status":
             origin = request.headers.get("Origin")
-            if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+            if origin and origin.rstrip("/") != public_origin():
                 abort(403, "Cross-origin requests are not allowed")
             if not request.is_json:
                 abort(415, "JSON required")
@@ -360,7 +366,7 @@ def sos():
                   "location": None, "location_seen": False, "notifications": [], "sms_pending": True}
         put("sessions", sid, record)
         put("tracking", th, {"session": sid, "expires": now() + 3600})
-    base = os.getenv("PUBLIC_BASE_URL", "").rstrip("/") or request.host_url.rstrip("/")
+    base = public_origin()
     url = base + "/track#token=" + token
     threading.Thread(target=submit_sms, args=(sid, url, g.uid), daemon=True).start()
     return jsonify(session=public_record(record), tracking_url=url), 201

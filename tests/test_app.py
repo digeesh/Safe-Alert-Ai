@@ -90,3 +90,15 @@ def test_expired_session_clears_location(client):
     assert expired["status"] == "ended"
     assert expired["location"] is None
     assert client.post("/api/track", json={"token":token}).status_code == 404
+
+def test_render_https_origin_behind_http_proxy(client, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://safealert-ai-8bt0.onrender.com")
+    headers = {"Origin": "https://safealert-ai-8bt0.onrender.com"}
+    base = "http://safealert-ai-8bt0.onrender.com"
+    response = client.post("/api/auth/demo", json={}, headers=headers, base_url=base)
+    assert response.status_code == 200
+    assert client.post("/api/track", json={"token":"invalid"}, headers=headers, base_url=base).status_code == 404
+    assert client.post("/api/auth/demo", json={}, headers={"Origin":"https://evil.example"}, base_url=base).status_code == 403
+    session = client.post("/api/sos", json={"request_id":"proxy"}, headers=headers, base_url=base)
+    assert session.status_code == 201
+    assert session.json["tracking_url"].startswith("https://safealert-ai-8bt0.onrender.com/track")
