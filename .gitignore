@@ -4,4 +4,11 @@ __pycache__/
 *.pyc
 *.sqlite3
 .pytest_cache/
+native/android/.gradle/
+native/android/**/build/
+native/android/local.properties
+native/windows/bin/
+native/windows/obj/
+*.p12
+*.jks
 service-account*.json

@@ -2,6 +2,8 @@
 
 One Alert. Faster Help. Safer Lives.
 
+Android and Windows app builds are published in [GitHub Releases](https://github.com/digeesh/Safe-Alert-Ai/releases/latest). See [native app instructions](native/README.md) for requirements and build details.
+
 SafeAlert is a responsive emergency-assistance web application with a Flask API, a supervised text classifier, contact management, a live location workspace and an emergency dial pad. The landing artwork is cropped from the supplied reference image.
 
 ## Start the demo

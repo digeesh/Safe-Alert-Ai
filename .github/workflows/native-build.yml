@@ -1,0 +1,90 @@
+name: Build SafeAlert native apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare signing key
+        env:
+          KEYSTORE: ${{ secrets.SAFEALERT_ANDROID_KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE"
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/safealert.p12"
+          chmod 600 "$RUNNER_TEMP/safealert.p12"
+      - name: Build signed APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/safealert.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SAFEALERT_ANDROID_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          gradle -p native/android :app:assembleRelease
+          mkdir -p dist
+          cp native/android/app/build/outputs/apk/release/app-release.apk dist/SafeAlert-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safealert-android
+          path: dist/SafeAlert-Android.apk
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/safealert.p12"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish Windows x64 executable
+        shell: pwsh
+        run: |
+          dotnet publish native/windows/SafeAlert.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -o "$env:RUNNER_TEMP/publish"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/publish/SafeAlert.exe" "dist/SafeAlert-Windows-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safealert-windows
+          path: dist/SafeAlert-Windows-x64.exe
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" dist/SafeAlert-Android.apk dist/SafeAlert-Windows-x64.exe \
+            --target "$GITHUB_SHA" --title "SafeAlert AI $tag" \
+            --notes "Android APK and Windows x64 executable. These apps connect to the hosted SafeAlert website. Internet access is required. Windows requires Microsoft Edge WebView2 Runtime. The hosted service currently runs in demo mode."
