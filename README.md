@@ -9,11 +9,11 @@ One Alert. Faster Help. Safer Lives.
 - [Download Windows x64 EXE](https://github.com/digeesh/Safe-Alert-Ai/releases/latest/download/SafeAlert-Windows-x64.exe)
 - [Latest release notes](https://github.com/digeesh/Safe-Alert-Ai/releases/latest)
 
-The current release is [v1.0.3](https://github.com/digeesh/Safe-Alert-Ai/releases/tag/v1.0.3), with updated emergency dialer handling. The apps require internet access. Windows requires WebView2 Runtime. See [native app instructions](native/README.md) for requirements and build details.
+The apps require internet access. Windows requires WebView2 Runtime. See [native app instructions](native/README.md) for requirements and build details.
 
 SafeAlert is a responsive emergency-assistance web application with a Flask API, a supervised text classifier, contact management, a live location workspace and an emergency dial pad. The landing artwork is cropped from the supplied reference image.
 
-## Start the demo
+## Start locally
 
 Install Python 3.11–3.13. From this project directory, run:
 
@@ -23,7 +23,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe backend/app.py
 ```
 
-On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` for the last two commands. Open **http://127.0.0.1:5000**. Click **Get Started** to create an isolated demo workspace, or register a local demo account. Add a contact and use **Verify** to simulate verification. Press SOS to open the dial pad and start a demo session. The demo never sends SMS or contacts emergency services. A call initiated through the device dialer can be a real call.
+On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` for the last two commands. Open **http://127.0.0.1:5000**. Set `APP_MODE=local` to use local accounts without demo shortcuts. Register, add a contact in Contacts, and select **Set as SOS contact**. Press SOS to open the calling app for that number and start an SOS session. Confirm the call in the device calling app. The first contact is selected by default.
+
+The default development mode is demo. Demo verification simulates SMS. Device calling works in either mode. SMS in local or Firebase mode requires the Twilio configuration below.
 
 The browser requests location permission when SOS starts. Localhost supports geolocation in modern browsers. Other devices need an HTTPS deployment for location and microphone access. A phone, tablet or laptop can use the same responsive website. The `tel:` link opens the device's configured calling application when available. Choose the correct region or enter the local emergency number. The nearby-police search opens Google Maps and uses the latest coordinates when available.
 
@@ -31,7 +33,7 @@ The browser requests location permission when SOS starts. Localhost supports geo
 
 - Responsive landing page, dark and light themes, keyboard focus, reduced-motion support and mouse-responsive hero lighting.
 - Registration and login, profile, trusted contacts, verification, history and role-restricted administration.
-- SOS creates a session before optional voice or text classification. Repeated activation returns the existing active session.
+- SOS opens the calling app for the selected contact and requests a session. Repeated activation returns the existing active session. The device may require call confirmation.
 - Location uses browser permission and live updates while the page runs. Tracking links expire after one hour and are revoked when the session ends.
 - Optional browser speech recognition fills the text description. Typed input works when speech recognition is unavailable.
 - A TF-IDF and logistic regression classifier suggests a category using a small illustrative training set. Users can correct it. It provides no medical diagnosis or calibrated confidence.
@@ -75,7 +77,7 @@ The dial pad opens a calling app. SafeAlert cannot automatically call or dispatc
 
 Tracking links are bearer links. Anyone who receives the link can view the active session until expiry or revocation. Share them only with trusted people. Browser tracking can stop when the page is closed, suspended or offline. Sessions expire after one hour. Ending a session clears its stored coordinates. Expired sessions are cleared on the next read, so schedule retention cleanup for unattended data.
 
-The demo uses SQLite in `backend/safealert.sqlite3`. Firebase mode stores server-managed records in Realtime Database. This implementation uses an in-process lock, rate limiter and background SMS thread. Run a single application process for the demonstration. Before real-world deployment, replace these with distributed transactions, a shared rate limiter and a durable job queue, and complete a security and emergency-response review. No emergency-service integration has been certified.
+Local and demo modes use SQLite in `backend/safealert.sqlite3`, or the path in `SAFEALERT_DB_PATH`. Render free instances have ephemeral filesystems, so accounts and contacts can be lost on restart or redeploy. Use Firebase mode or provision a persistent disk and set `SAFEALERT_DB_PATH` to a file on that disk for durable storage. Firebase mode stores server-managed records in Realtime Database. This implementation uses an in-process lock, rate limiter and background SMS thread. Run a single application process. Before real-world deployment, replace these with distributed transactions, a shared rate limiter and a durable job queue, and complete a security and emergency-response review. No emergency-service integration has been certified.
 
 ## Retention
 

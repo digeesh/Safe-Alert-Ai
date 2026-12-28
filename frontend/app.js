@@ -41,6 +41,25 @@ function dialUrl(number) {
     ? '/native-dial?number='+encodeURIComponent(number) : 'tel:'+number;
 }
 let config, firebase, currentUser, profile, active, watchId, lastSent=0, locationState='Location not requested', trackingUrl='', tab='dashboard', polling, recognition, dialNumber='', verifiedCount=0;
+let contactCache=[], primaryContactId=null;
+function cacheContacts(result){
+  contactCache=result.contacts;
+  primaryContactId=result.primary_id;
+  verifiedCount=contactCache.filter(c=>c.verified).length;
+}
+function savedSosContact(){
+  return contactCache.find(c=>c.id===primaryContactId && validDialNumber(c.phone));
+}
+function contactCallLink(){
+  const c=savedSosContact();
+  return c?'<a class="button outline" href="'+esc(dialUrl(c.phone))+'">'+icon('phone')+' Call '+esc(c.name)+'</a>':'';
+}
+function openSavedContact(){
+  const c=savedSosContact();
+  if(!c) return false;
+  window.location.assign(dialUrl(c.phone));
+  return true;
+}
 let toastTimer;
 function toast(message) {
   $('#toast').textContent=message; $('#toast').classList.add('show');
@@ -120,7 +139,8 @@ async function enterDashboard(){
     } else {authModal(); return;}
   }
   await loadProfile(); closeModal();
-  const h=await api('/history');
+  const [h,contacts]=await Promise.all([api('/history'),api('/contacts')]);
+  cacheContacts(contacts);
   active=h.sessions.find(s=>s.status==='active') || null;
   $('#landing').hidden=true; $('#workspace').hidden=false;
   tab='dashboard'; await renderWorkspace(); window.scrollTo(0,0);
@@ -133,14 +153,15 @@ function workspaceShell(content){
   const tabs=[['dashboard','Dashboard'],['contacts','Contacts'],['history','History'],['profile','Profile'],['admin','Admin']];
   $('#workspace').innerHTML='<div class="workspace-head"><div><span class="kicker">SAFEALERT WORKSPACE</span><h2>'+esc(tab==='dashboard'?'Welcome, '+(profile?.name || 'Responder'):tabs.find(t=>t[0]===tab)?.[1] || '')+'</h2><p>Emergency assistance workspace</p></div>'+
     button('Sign out','logout')+'</div>'+
-    (config.mode==='demo'?'<div class="notice">Demo mode · No real SMS or emergency services are contacted by SafeAlert. A dialer link can still place a real call.</div>':'')+
+    (config.mode==='demo'?'<div class="notice">Demo mode · SMS is simulated. Calling through your device can place a real call.</div>':!config.sms_configured?'<div class="notice">Device calling is available. SMS alerts are not configured.</div>':'')+
     '<div class="tabs">'+tabs.map(t=>'<button class="tab '+(t[0]===tab?'selected':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('')+'</div>'+content;
 }
 function dashboard(){
   const s=active;
   workspaceShell('<div class="dashboard-grid"><div class="panel sos-panel"><span class="kicker">EMERGENCY CONTROL</span><h3>'+(s?'SOS is active':'Activate an SOS alert')+'</h3>'+
-    (s?'<div class="sos-button" aria-label="SOS active">'+icon('siren')+'ACTIVE</div>'+button('End emergency session','end','danger'):
-    '<button class="sos-button" data-action="sos">'+icon('siren')+'SOS</button><p class="hint">Starts a session and alerts verified contacts.</p>'+
+    (s?'<div class="sos-button" aria-label="SOS active">'+icon('siren')+'ACTIVE</div><div class="action-group">'+contactCallLink()+button('End emergency session','end','danger')+'</div>':
+    '<button class="sos-button" data-action="sos">'+icon('siren')+'SOS</button><p class="hint">'+(savedSosContact()?'Opens the calling app for '+esc(savedSosContact().name)+' · '+esc(savedSosContact().phone)+'.':'Add a contact to enable SOS calling.')+'</p>'+
+    (!savedSosContact()?'<button class="text-button" data-tab="contacts">Add SOS contact</button>':'')+
     '<button class="text-button" data-action="dial">Open emergency dialer ↗</button>')+
     '</div><div class="panel"><h3>System status</h3><div id="status-lines"></div></div></div>'+
     (s?'<div class="dashboard-grid" style="margin-top:16px"><div class="panel" id="emergency-dial-panel"><h3>'+icon('phone')+' Emergency dial pad</h3><p class="hint">Choose your region or enter the local emergency number. Your device handles the call.</p>'+
@@ -158,7 +179,7 @@ function dashboard(){
       (trackingUrl?'<div class="action-group">'+button('Copy tracking link','copy')+'</div>':'')+
       '<p class="hint">Location updates require permission and an active page. Closing or suspending the page may stop updates. Maps share coordinates with Google. Links expire after one hour.</p></div>':''));
   updateStatus(); if(s){updateDial(); updateMap();}
-  api('/contacts').then(r=>{verifiedCount=r.contacts.filter(c=>c.verified).length;updateStatus();}).catch(()=>{});
+  api('/contacts').then(r=>{cacheContacts(r);updateStatus();}).catch(()=>{});
 }
 function updateStatus(){
   const el=$('#status-lines'); if(!el) return;
@@ -224,16 +245,22 @@ function startWatch(){
   },10000);
 }
 async function activate(){
+  if(!savedSosContact()){
+    modal('<h2>Add an SOS contact</h2><p class="muted">Choose a saved contact to call when you press SOS.</p><div class="action-group">'+button('Manage contacts','manage-contacts','blue')+'</div>');
+    return;
+  }
   const btn=$('[data-action="sos"]'); if(btn) btn.disabled=true;
   try{
-    const r=await api('/sos',{request_id:crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random()});
+    const pending=api('/sos',{request_id:crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random()});
+    openSavedContact();
+    const r=await pending;
     active=r.session; trackingUrl=r.tracking_url || ''; locationState='Requesting permission';lastSent=0;
     dashboard();startWatch();
     $('#emergency-dial-panel').scrollIntoView({behavior:'smooth',block:'start'});
-    toast('SOS activated. The emergency dial pad is ready.');
+    toast('SOS activated. Confirm the call in your calling app.');
   }catch(e){
     if(btn)btn.disabled=false;
-    emergencyDial('SOS could not be activated. Use the dialer to call for help.');showError(e);
+    toast('SOS session could not be started. Use your calling app to call for help.');
   }
 }
 function emergencyDial(message='Choose your region or enter the local emergency number.'){
@@ -258,10 +285,11 @@ async function renderWorkspace(){
   if(tab==='dashboard'){dashboard();return;}
   if(tab==='contacts'){
     const r=await api('/contacts');
+    cacheContacts(r);
     workspaceShell('<div class="panel"><div class="workspace-head"><h3>Emergency contacts</h3>'+button('Add contact','add-contact','blue')+'</div>'+
-      (r.contacts.length?r.contacts.map(c=>'<div class="list-card"><div><strong>'+esc(c.name)+'</strong><p class="hint">'+esc(c.relationship)+' · '+esc(c.phone)+'</p><span class="badge">'+(c.verified?'Verified':'Unverified')+'</span></div>'+
-      '<div class="row"><button class="text-button" data-edit="'+c.id+'">Edit</button><button class="text-button" data-verify="'+c.id+'">'+(c.verified?'Verified':'Verify')+'</button><button class="text-button danger-text" data-delete="'+c.id+'">Delete</button></div></div>').join(''):'<p class="muted">Add and verify a trusted contact to receive SOS alerts.</p>')+'</div>');
-    contactCache=r.contacts;return;
+      (r.contacts.length?r.contacts.map(c=>'<div class="list-card"><div><strong>'+esc(c.name)+'</strong><p class="hint">'+esc(c.relationship)+' · '+esc(c.phone)+'</p><span class="badge">'+(c.id===primaryContactId?'SOS calling contact · ':'')+(c.verified?'SMS verified':'SMS unverified')+'</span></div>'+
+      '<div class="row">'+(c.id!==primaryContactId?'<button class="text-button" data-primary="'+c.id+'">Set as SOS contact</button>':'')+'<button class="text-button" data-edit="'+c.id+'">Edit</button>'+(config.sms_configured || config.mode==='demo'?'<button class="text-button" data-verify="'+c.id+'">'+(c.verified?'Verified':'Verify')+'</button>':'')+'<button class="text-button danger-text" data-delete="'+c.id+'">Delete</button></div></div>').join(''):'<p class="muted">Add a trusted contact for SOS calling.</p>')+'</div>');
+    return;
   }
   if(tab==='history'){
     const r=await api('/history');
@@ -284,7 +312,6 @@ async function renderWorkspace(){
     }catch(e){workspaceShell('<div class="notice warn">Administrator access is required for this page.</div>');}
   }
 }
-let contactCache=[];
 function contactModal(c={}){
   modal('<span class="kicker">TRUSTED CONTACTS</span><h2>'+(c.id?'Edit contact':'Add contact')+'</h2>'+
     '<form id="contact-form" data-id="'+esc(c.id||'')+'">'+field('Contact name','name','text','value="'+esc(c.name||'')+'"')+
@@ -373,6 +400,10 @@ document.addEventListener('click',async e=>{
       return;
     }
     if(el.id==='call-link' && !validDialNumber(dialNumber)){e.preventDefault();toast('Choose a region or enter your emergency number.');return;}
+    if(el.dataset.primary){
+      cacheContacts(await api('/contacts/'+el.dataset.primary+'/primary',{}));
+      await renderWorkspace();toast('SOS calling contact updated.');return;
+    }
     if(el.dataset.edit){contactModal(contactCache.find(c=>c.id===el.dataset.edit));return;}
     if(el.dataset.verify){
       if(contactCache.find(c=>c.id===el.dataset.verify)?.verified){toast('Contact is already verified.');return;}
@@ -387,6 +418,7 @@ document.addEventListener('click',async e=>{
     const action=el.dataset.action;
     if(action==='theme'){setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');return;}
     if(action==='dial'){emergencyDial();return;}
+    if(action==='manage-contacts'){closeModal();tab='contacts';await renderWorkspace();return;}
     if(action==='enter'){await enterDashboard();return;}
     if(action==='sos'){await activate();return;}
     if(action==='end'){await endSession();return;}
@@ -406,6 +438,7 @@ document.addEventListener('click',async e=>{
       stopWatch();
       if(firebase) await firebase.signOut(firebase.auth); else await api('/auth/logout',{});
       profile=null;currentUser=null;active=null;trackingUrl='';locationState='Location not requested';
+      contactCache=[];primaryContactId=null;verifiedCount=0;
       $('#login-button').hidden=false;$('#register-button').hidden=false;$('#dashboard-button').hidden=true;
       home();toast('Signed out. Location updates have stopped.');return;
     }
@@ -450,7 +483,7 @@ document.addEventListener('submit',async e=>{
     }
     if(form.id==='contact-form'){
       if(form.dataset.id) data.id=form.dataset.id;
-      await api('/contacts',data);closeModal();await renderWorkspace();toast('Contact saved. Verify the number before alerts can be sent.');return;
+      await api('/contacts',data);closeModal();await renderWorkspace();toast('Contact saved.');return;
     }
     if(form.id==='verify-form'){
       await api('/contacts/'+form.dataset.id+'/verify',data);closeModal();await renderWorkspace();toast('Contact verified.');return;

@@ -78,6 +78,27 @@ def test_classifier_and_contact_edit(client):
     assert updated["verified"] is False
     assert client.post("/api/contacts/"+c["id"]+"/delete", json={}).json["contacts"] == []
 
+def test_sos_contact_selection_is_owned_and_persists(client):
+    register(client)
+    first = client.post("/api/contacts", json={"name":"First","phone":"+15551234568"}).json
+    a = first["contacts"][0]["id"]
+    assert first["primary_id"] == a
+    second = client.post("/api/contacts", json={"name":"Second","phone":"+15551234569"}).json
+    b = second["contacts"][1]["id"]
+    assert client.post("/api/contacts/"+b+"/primary", json={}).json["primary_id"] == b
+    other = service.app.test_client()
+    register(other, "other@example.com")
+    assert other.post("/api/contacts/"+b+"/primary", json={}).status_code == 404
+    assert client.get("/api/contacts").json["primary_id"] == b
+    assert client.post("/api/contacts/"+b+"/delete", json={}).json["primary_id"] == a
+
+def test_local_mode_requires_account_and_disables_simulated_verification(client, monkeypatch):
+    monkeypatch.setattr(service, "MODE", "local")
+    assert client.post("/api/auth/demo", json={}).status_code == 403
+    assert register(client).status_code == 200
+    c = client.post("/api/contacts", json={"name":"Friend","phone":"+15551234568"}).json["contacts"][0]
+    assert client.post("/api/contacts/"+c["id"]+"/verify", json={}).status_code == 409
+
 def test_expired_session_clears_location(client):
     register(client)
     response = client.post("/api/sos", json={"request_id":"one"})

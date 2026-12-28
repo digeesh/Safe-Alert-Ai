@@ -10,7 +10,7 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.11
       - key: APP_MODE
-        value: demo
+        value: local
       - key: SECRET_KEY
         generateValue: true
       - key: COOKIE_SECURE

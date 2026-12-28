@@ -97,21 +97,22 @@ internal sealed class MainForm : Form
 
     private void ShowDialer(string initial = "")
     {
-        using var dialog = new Form { Text = "Emergency dialer", Width = 330, Height = 300,
+        using var dialog = new Form { Text = string.IsNullOrEmpty(initial) ? "Emergency dialer" : "Call saved contact", Width = 330, Height = 300,
             StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false, MinimizeBox = false };
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), FlowDirection = FlowDirection.TopDown };
-        var note = new Label { Text = "Choose your region or enter the local number.", AutoSize = true };
+        var note = new Label { Text = string.IsNullOrEmpty(initial) ? "Choose your region or enter the local number." : "Confirm the saved contact number.", AutoSize = true };
         var region = new ComboBox { Width = 275, DropDownStyle = ComboBoxStyle.DropDownList };
         region.Items.AddRange(new object[] { "Choose region", "India · 112", "US · 911", "UK · 999", "EU · 112" });
         region.SelectedIndex = 0;
+        region.Visible = string.IsNullOrEmpty(initial);
         var number = new TextBox { Width = 275, PlaceholderText = "Local emergency number", Text = initial };
         region.SelectedIndexChanged += (_, _) => number.Text = region.SelectedIndex switch { 1 => "112", 2 => "911", 3 => "999", 4 => "112", _ => "" };
         var call = new Button { Text = "Open calling app", Width = 275 };
         call.Click += (_, _) =>
         {
-            string digits = new(number.Text.Where(char.IsDigit).ToArray());
-            if (digits.Length is < 2 or > 18) { MessageBox.Show(dialog, "Enter the correct local number."); return; }
+            string digits = number.Text.Trim().Replace(" ", "").Replace("-", "");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(digits, @"^\+?\d{2,17}$")) { MessageBox.Show(dialog, "Enter the correct phone number."); return; }
             if (MessageBox.Show(dialog, "Open the calling app for " + digits + "?", "Confirm number",
                 MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK)
                 OpenExternal("tel:" + digits);

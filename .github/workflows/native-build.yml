@@ -89,4 +89,4 @@ jobs:
           tag="v1.0.${GITHUB_RUN_NUMBER}"
           gh release create "$tag" dist/SafeAlert-Android.apk dist/SafeAlert-Windows-x64.exe \
             --target "$GITHUB_SHA" --title "SafeAlert AI $tag" \
-            --notes "Android APK and Windows x64 executable. These apps connect to the hosted SafeAlert website. Internet access is required. Windows requires Microsoft Edge WebView2 Runtime. The hosted service currently runs in demo mode."
+            --notes "Android APK and Windows x64 executable. SOS opens the calling app for the saved SOS contact. Confirm the call on your device. These apps connect to the hosted SafeAlert website and require internet access. Windows requires Microsoft Edge WebView2 Runtime. SMS delivery requires a configured live gateway."

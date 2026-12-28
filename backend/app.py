@@ -18,8 +18,8 @@ from classifier import CATEGORIES, classify
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 MODE = os.getenv("APP_MODE", "demo")
-if MODE not in ("demo", "firebase"):
-    raise RuntimeError("APP_MODE must be demo or firebase")
+if MODE not in ("demo", "local", "firebase"):
+    raise RuntimeError("APP_MODE must be demo, local or firebase")
 if MODE == "firebase" and not all(os.getenv(k) for k in (
     "SECRET_KEY", "FIREBASE_DATABASE_URL", "FIREBASE_WEB_API_KEY",
     "FIREBASE_AUTH_DOMAIN", "FIREBASE_PROJECT_ID", "FIREBASE_APP_ID")):
@@ -30,7 +30,7 @@ app.config.update(SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
                   SESSION_COOKIE_SECURE=MODE == "firebase" or os.getenv("COOKIE_SECURE", "").lower() == "true",
                   MAX_CONTENT_LENGTH=16384)
 db_lock = threading.RLock()
-DB_PATH = ROOT / "backend" / "safealert.sqlite3"
+DB_PATH = Path(os.getenv("SAFEALERT_DB_PATH") or ROOT / "backend" / "safealert.sqlite3")
 firebase_db = None
 if MODE == "firebase":
     import firebase_admin
@@ -168,7 +168,7 @@ def authenticated(fn):
                 abort(401, "Sign in again")
         else:
             g.uid = session.get("uid")
-            g.admin = bool(session.get("demo"))
+            g.admin = MODE == "demo" and bool(session.get("demo"))
             if not g.uid:
                 abort(401, "Sign in required")
         return fn(*args, **kwargs)
@@ -188,17 +188,22 @@ def config():
     if MODE == "firebase":
         public = dict(apiKey=os.environ["FIREBASE_WEB_API_KEY"], authDomain=os.environ["FIREBASE_AUTH_DOMAIN"],
                       projectId=os.environ["FIREBASE_PROJECT_ID"], appId=os.environ["FIREBASE_APP_ID"])
-    return jsonify(mode=MODE, firebase=public)
+    sms_configured = MODE != "demo" and all(os.getenv(k) for k in (
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER",
+        "TWILIO_VERIFY_SERVICE_SID", "PUBLIC_BASE_URL"))
+    return jsonify(mode=MODE, firebase=public, sms_configured=sms_configured)
 
 @app.post("/api/auth/<action>")
 def local_auth(action):
-    if MODE != "demo":
+    if MODE == "firebase":
         abort(403, "Use Firebase Authentication")
     data = body()
     if action == "logout":
         session.clear()
         return jsonify(ok=True)
     if action == "demo":
+        if MODE != "demo":
+            abort(403, "Create an account or sign in")
         user_id = uid()
         put("profiles", user_id, {"name": "Demo responder", "email": "", "mobile": "", "created": now()})
         session.clear()
@@ -246,6 +251,21 @@ def profile_api():
 def contacts_for(user_id):
     return get("contacts", user_id) or {}
 
+def contact_response(user_id, contacts):
+    selected = get("sos_contacts", user_id)
+    if selected not in contacts:
+        selected = next(iter(contacts), None)
+    return jsonify(contacts=list(contacts.values()), primary_id=selected)
+
+@app.post("/api/contacts/<cid>/primary")
+@authenticated
+def select_sos_contact(cid):
+    contacts = contacts_for(g.uid)
+    if cid not in contacts:
+        abort(404)
+    put("sos_contacts", g.uid, cid)
+    return contact_response(g.uid, contacts)
+
 @app.route("/api/contacts", methods=["GET", "POST"])
 @authenticated
 def contacts_api():
@@ -264,7 +284,7 @@ def contacts_api():
                          "relationship": clean(data.get("relationship")),
                          "verified": bool(old.get("verified") and old.get("phone") == number)}
         put("contacts", g.uid, contacts)
-    return jsonify(contacts=list(contacts.values()))
+    return contact_response(g.uid, contacts)
 
 @app.post("/api/contacts/<cid>/delete")
 @authenticated
@@ -274,7 +294,9 @@ def delete_contact(cid):
         abort(404)
     del contacts[cid]
     put("contacts", g.uid, contacts)
-    return jsonify(contacts=list(contacts.values()))
+    if get("sos_contacts", g.uid) == cid:
+        delete("sos_contacts", g.uid)
+    return contact_response(g.uid, contacts)
 
 def twilio_client():
     from twilio.rest import Client
@@ -291,7 +313,7 @@ def verify_contact(cid):
     if MODE == "demo":
         c["verified"] = True
     else:
-        if not os.getenv("TWILIO_VERIFY_SERVICE_SID"):
+        if not all(os.getenv(k) for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SERVICE_SID")):
             abort(409, "Phone verification is not configured")
         try:
             service = twilio_client().verify.v2.services(os.environ["TWILIO_VERIFY_SERVICE_SID"])
@@ -436,7 +458,7 @@ def track():
 
 @app.post("/api/sms/status")
 def sms_status():
-    if MODE != "firebase":
+    if MODE == "demo":
         abort(403)
     from twilio.request_validator import RequestValidator
     url = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/") + "/api/sms/status"
