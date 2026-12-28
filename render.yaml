@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: safealert-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: cd backend && waitress-serve --listen=0.0.0.0:$PORT app:app
+    healthCheckPath: /api/config
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: APP_MODE
+        value: demo
+      - key: SECRET_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"

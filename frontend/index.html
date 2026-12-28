@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071426">
+  <title>SafeAlert AI | Emergency Assistance</title>
+  <link rel="icon" href="/static/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="SafeAlert AI home">
+        <svg class="brand-mark" viewBox="0 0 44 50" aria-hidden="true"><path d="M22 2 41 9v15c0 11-8 19-19 24C11 43 3 35 3 24V9Z" fill="#082a50" stroke="#64caff" stroke-width="2.5"/><path d="M7 25h9l3-8 5 16 4-11 3 3h7" fill="none" stroke="#40bdff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>
+        <span>Safe<span class="brand-red">Alert</span> <span class="brand-blue">AI</span><small>ONE ALERT. FASTER HELP.</small></span>
+      </a>
+      <button class="menu-toggle icon-button" id="menu-toggle" aria-label="Open navigation" aria-expanded="false">☰</button>
+      <nav id="navigation" aria-label="Main navigation">
+        <a class="nav-link active" href="#home" data-nav="home">Home</a>
+        <a class="nav-link" href="#about" data-nav="about">About Us</a>
+        <a class="nav-link" href="#features" data-nav="features">Features</a>
+        <a class="nav-link" href="#how" data-nav="how">How It Works</a>
+        <button class="nav-link" data-modal="contact">Contact</button>
+        <button class="nav-link mobile-theme" data-action="theme">Toggle theme</button>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-button theme-button" id="theme-toggle" aria-label="Toggle light theme" title="Toggle theme"></button>
+        <button class="button outline small" data-modal="login" id="login-button">Login</button>
+        <button class="button blue small" data-modal="register" id="register-button">Register</button>
+        <button class="button blue small" id="dashboard-button" hidden>Dashboard</button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <div id="landing" class="page-width">
+      <section class="hero" id="home">
+        <div class="hero-art" role="img" aria-label="Illustration of an SOS phone with live location and emergency assistance in a city"><img src="/static/assets/hero-v3.png" alt=""></div>
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="live-dot"></span> EMERGENCY ASSISTANCE PLATFORM</div>
+          <h1>Your Safety,<br>Our <em>Priority.</em></h1>
+          <p>Smart emergency assistance powered by AI, intelligent alerts and live location sharing.</p>
+          <div class="hero-actions">
+            <button class="button danger" id="start-button"><span class="button-icon" data-icon="siren"></span> Get Started <span data-icon="arrow"></span></button>
+            <button class="demo-link" data-modal="demo"><span class="play-circle" data-icon="play"></span> Watch Demo</button>
+          </div>
+          <div class="hero-note"><span data-icon="shield"></span> Built for faster access to help <button class="text-button" data-action="dial">Emergency dialer ↗</button></div>
+        </div>
+      </section>
+      <section class="features-section" id="features">
+        <div class="section-heading"><div><span class="kicker">CORE CAPABILITIES</span><h2>Protection at a glance</h2></div><span class="heading-rule"></span></div>
+        <div class="feature-grid" id="feature-grid"></div>
+      </section>
+      <section class="how-section" id="how">
+        <div class="center-heading"><span class="kicker">THE PROCESS</span><h2>How It <span>Works</span></h2><p>Simple steps. Faster access to assistance.</p></div>
+        <div class="steps" id="steps"></div>
+      </section>
+      <section class="about-section" id="about">
+        <div><span class="kicker">ABOUT SAFEALERT</span><h2>One alert. Faster help. Safer lives.</h2><p>SafeAlert AI brings emergency contacts, location sharing and a direct dialer together in one accessible workspace.</p></div>
+        <button class="button outline" data-modal="contact">Contact support <span data-icon="arrow"></span></button>
+      </section>
+    </div>
+    <section id="workspace" class="page-width workspace" hidden></section>
+  </main>
+  <footer class="site-footer">
+    <div class="footer-inner page-width">
+      <div class="footer-brand"><span data-icon="shield"></span><strong>Safe<span class="brand-red">Alert</span> <span class="brand-blue">AI</span></strong></div>
+      <span class="footer-divider"></span><span><strong>Emergency assistance</strong><small>One alert. Faster help. Safer lives.</small></span>
+      <span class="footer-spacer"></span><small>© 2026 SafeAlert AI · One Alert. Faster Help. Safer Lives.</small>
+    </div>
+  </footer>
+  <dialog id="modal"><div class="modal-inner"><button class="modal-close icon-button" aria-label="Close dialog">×</button><div id="modal-content"></div></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
