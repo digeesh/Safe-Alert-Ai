@@ -191,7 +191,8 @@ def config():
     sms_configured = MODE != "demo" and all(os.getenv(k) for k in (
         "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER",
         "TWILIO_VERIFY_SERVICE_SID", "PUBLIC_BASE_URL"))
-    return jsonify(mode=MODE, firebase=public, sms_configured=sms_configured)
+    ephemeral_storage = MODE == "local" and bool(os.getenv("RENDER_EXTERNAL_URL")) and not os.getenv("SAFEALERT_DB_PATH")
+    return jsonify(mode=MODE, firebase=public, sms_configured=sms_configured, ephemeral_storage=ephemeral_storage)
 
 @app.post("/api/auth/<action>")
 def local_auth(action):
@@ -334,6 +335,8 @@ def verify_contact(cid):
 
 def submit_sms(sid, tracking_url, user_id):
     record = get("sessions", sid)
+    if not record:
+        return
     recipients = [c for c in contacts_for(user_id).values() if c.get("verified")]
     for c in recipients:
         state = {"contact": c["name"], "status": "demo" if MODE == "demo" else "failed"}
@@ -353,10 +356,14 @@ def submit_sms(sid, tracking_url, user_id):
                 state["status"] = "failed"
         with db_lock:
             latest = get("sessions", sid)
+            if not latest:
+                return
             latest["notifications"].append(state)
             put("sessions", sid, latest)
     with db_lock:
         latest = get("sessions", sid)
+        if not latest:
+            return
         latest["sms_pending"] = False
         put("sessions", sid, latest)
 

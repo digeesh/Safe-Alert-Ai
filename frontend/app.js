@@ -154,6 +154,7 @@ function workspaceShell(content){
   $('#workspace').innerHTML='<div class="workspace-head"><div><span class="kicker">SAFEALERT WORKSPACE</span><h2>'+esc(tab==='dashboard'?'Welcome, '+(profile?.name || 'Responder'):tabs.find(t=>t[0]===tab)?.[1] || '')+'</h2><p>Emergency assistance workspace</p></div>'+
     button('Sign out','logout')+'</div>'+
     (config.mode==='demo'?'<div class="notice">Demo mode · SMS is simulated. Calling through your device can place a real call.</div>':!config.sms_configured?'<div class="notice">Device calling is available. SMS alerts are not configured.</div>':'')+
+    (config.ephemeral_storage?'<div class="notice warn">This hosted instance uses temporary storage. Accounts and contacts may be lost when the server restarts. Check your SOS contact before relying on it.</div>':'')+
     '<div class="tabs">'+tabs.map(t=>'<button class="tab '+(t[0]===tab?'selected':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('')+'</div>'+content;
 }
 function dashboard(){
