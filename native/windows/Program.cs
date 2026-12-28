@@ -52,8 +52,19 @@ internal sealed class MainForm : Form
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SafeAlert", "WebView2");
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
             await web.EnsureCoreWebView2Async(env);
+            web.CoreWebView2.Settings.UserAgent += " SafeAlertDesktop/2";
             web.CoreWebView2.NavigationStarting += (_, e) =>
             {
+                if (Trusted(e.Uri) && Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) &&
+                    target.AbsolutePath == "/native-dial")
+                {
+                    e.Cancel = true;
+                    var number = target.Query.StartsWith("?number=")
+                        ? System.Net.WebUtility.UrlDecode(target.Query.Substring(8)) : "";
+                    if (e.IsUserInitiated && System.Text.RegularExpressions.Regex.IsMatch(number, @"^\+?\d{2,17}$"))
+                        BeginInvoke(new Action(() => ShowDialer(number)));
+                    return;
+                }
                 if (Trusted(e.Uri)) return;
                 e.Cancel = true;
                 if (e.IsUserInitiated) OpenExternal(e.Uri);
@@ -81,10 +92,10 @@ internal sealed class MainForm : Form
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
             (uri.Scheme != "https" && uri.Scheme != "tel" && uri.Scheme != "mailto")) return;
         try { Process.Start(new ProcessStartInfo(value) { UseShellExecute = true }); }
-        catch { MessageBox.Show(this, "No application is available for this action."); }
+        catch { MessageBox.Show(this, "No calling or browser app is available. Dial the emergency number on your phone directly."); }
     }
 
-    private void ShowDialer()
+    private void ShowDialer(string initial = "")
     {
         using var dialog = new Form { Text = "Emergency dialer", Width = 330, Height = 300,
             StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -94,7 +105,7 @@ internal sealed class MainForm : Form
         var region = new ComboBox { Width = 275, DropDownStyle = ComboBoxStyle.DropDownList };
         region.Items.AddRange(new object[] { "Choose region", "India · 112", "US · 911", "UK · 999", "EU · 112" });
         region.SelectedIndex = 0;
-        var number = new TextBox { Width = 275, PlaceholderText = "Local emergency number" };
+        var number = new TextBox { Width = 275, PlaceholderText = "Local emergency number", Text = initial };
         region.SelectedIndexChanged += (_, _) => number.Text = region.SelectedIndex switch { 1 => "112", 2 => "911", 3 => "999", 4 => "112", _ => "" };
         var call = new Button { Text = "Open calling app", Width = 275 };
         call.Click += (_, _) =>

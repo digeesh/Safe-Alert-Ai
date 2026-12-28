@@ -33,6 +33,13 @@ const steps = [
   ['users','5. Get Help','Call or alert contacts']
 ];
 const categories = ['Medical Emergency','Personal Safety','Fire Emergency','Lost Person Assistance','General Emergency','Other / Unknown'];
+function validDialNumber(value) {
+  return /^\+?\d{2,17}$/.test(value);
+}
+function dialUrl(number) {
+  return /SafeAlert(?:Android|Desktop)\/2/.test(navigator.userAgent)
+    ? '/native-dial?number='+encodeURIComponent(number) : 'tel:'+number;
+}
 let config, firebase, currentUser, profile, active, watchId, lastSent=0, locationState='Location not requested', trackingUrl='', tab='dashboard', polling, recognition, dialNumber='', verifiedCount=0;
 let toastTimer;
 function toast(message) {
@@ -140,8 +147,8 @@ function dashboard(){
       '<label style="margin-top:12px">Emergency region<select id="region"><option value="">Choose region</option><option value="112">India · 112</option><option value="911">US · 911</option><option value="999">UK · 999</option><option value="112">EU · 112</option></select></label>'+
       '<label style="margin-top:10px">Number<input id="dial-number" type="tel" value="'+esc(dialNumber)+'" placeholder="Emergency number" maxlength="18"></label>'+
       '<div class="keypad">'+['1','2','3','4','5','6','7','8','9','+','0','⌫'].map(n=>'<button class="tab" data-key="'+n+'">'+n+'</button>').join('')+'</div>'+
-      '<div class="action-group"><a class="button danger" id="call-link" href="#">'+icon('phone')+' Call emergency</a><a class="button outline" id="police-link" target="_blank" rel="noopener noreferrer">Find nearby police '+icon('arrow')+'</a></div>'+
-      '<p class="hint" style="margin-top:10px">Nearby search opens Google Maps. Verify the number and location before calling.</p></div>'+
+      '<div class="action-group"><a class="button danger" id="call-link" href="#">'+icon('phone')+' Open calling app</a><a class="button outline" id="police-link" target="_blank" rel="noopener noreferrer">Find nearby police '+icon('arrow')+'</a></div>'+
+      '<p class="hint" id="dial-help" style="margin-top:10px">If the calling app does not open, dial the local emergency number on your phone.</p></div>'+
       '<div class="panel"><h3>Describe the emergency</h3><p class="hint">Optional. SOS is already active. Do not delay calling for help.</p>'+
       '<form id="classify-form"><label>Description<textarea name="text" id="description" maxlength="1000" placeholder="Type or use the microphone…"></textarea></label>'+
       '<div class="row"><button type="button" class="button outline" data-action="voice">'+icon('mic')+' Speak</button><button class="button blue">Classify</button></div></form>'+
@@ -171,7 +178,11 @@ function updateMap(){
 function updateDial(){
   const call=$('#call-link'), police=$('#police-link'); if(!call) return;
   const num=($('#dial-number')?.value || '').replace(/[^+\d]/g,'');
-  dialNumber=num; call.href=num?'tel:'+num:'#';
+  dialNumber=num; call.href=validDialNumber(num)?dialUrl(num):'#';
+  const help=$('#dial-help');
+  if(help) help.textContent=validDialNumber(num)
+    ? 'If the calling app does not open, dial '+num+' directly on your phone. Confirm the call in your calling app.'
+    : 'Choose the correct region or enter a number. If calling fails, use your phone’s dialer directly.';
   const l=active?.location;
   police.href='https://www.google.com/maps/search/police+station/'+(l?'@'+l.lat+','+l.lon+',14z':'');
 }
@@ -230,8 +241,8 @@ function emergencyDial(message='Choose your region or enter the local emergency 
     '<label>Emergency region<select id="quick-region"><option value="">Choose region</option><option value="112">India · 112</option><option value="911">US · 911</option><option value="999">UK · 999</option><option value="112">EU · 112</option></select></label>'+
     '<label style="margin-top:12px">Number<input id="quick-number" type="tel" placeholder="Local emergency number" maxlength="18"></label>'+
     '<div class="keypad">'+['1','2','3','4','5','6','7','8','9','+','0','⌫'].map(n=>'<button class="tab" data-quick-key="'+n+'">'+n+'</button>').join('')+'</div>'+
-    '<div class="action-group"><a class="button danger" id="quick-call" href="#">'+icon('phone')+' Call emergency</a><a class="button outline" href="https://www.google.com/maps/search/police+station/" target="_blank" rel="noopener noreferrer">Find nearby police ↗</a></div>'+
-    '<p class="hint" style="margin-top:10px">Your device opens its calling app. Verify the local number before calling.</p>');
+    '<div class="action-group"><a class="button danger" id="quick-call" href="#">'+icon('phone')+' Open calling app</a><a class="button outline" href="https://www.google.com/maps/search/police+station/" target="_blank" rel="noopener noreferrer">Find nearby police ↗</a></div>'+
+    '<p class="hint" style="margin-top:10px">Verify the local number. If the calling app does not open, dial the number directly on your phone.</p>');
 }
 async function endSession(){
   if(!active) return;
@@ -358,10 +369,10 @@ document.addEventListener('click',async e=>{
     }
     if(el.id==='quick-call'){
       const n=$('#quick-number').value.replace(/[^+\d]/g,'');
-      if(!n){e.preventDefault();toast('Enter the local emergency number.');}else el.href='tel:'+n;
+      if(!validDialNumber(n)){e.preventDefault();toast('Enter a valid local emergency number.');}else el.href=dialUrl(n);
       return;
     }
-    if(el.id==='call-link' && !dialNumber){e.preventDefault();toast('Choose a region or enter your emergency number.');return;}
+    if(el.id==='call-link' && !validDialNumber(dialNumber)){e.preventDefault();toast('Choose a region or enter your emergency number.');return;}
     if(el.dataset.edit){contactModal(contactCache.find(c=>c.id===el.dataset.edit));return;}
     if(el.dataset.verify){
       if(contactCache.find(c=>c.id===el.dataset.verify)?.verified){toast('Contact is already verified.');return;}

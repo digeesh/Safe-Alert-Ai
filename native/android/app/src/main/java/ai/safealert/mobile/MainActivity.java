@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.speech.RecognizerIntent;
 import android.view.View;
 import android.webkit.GeolocationPermissions;
@@ -29,6 +31,7 @@ public class MainActivity extends Activity {
     private GeolocationPermissions.Callback locationCallback;
     private String locationOrigin;
     private PermissionRequest audioRequest;
+    private long lastTouch;
 
     private boolean trusted(Uri uri) {
         return "https".equalsIgnoreCase(uri.getScheme()) && HOST.equalsIgnoreCase(uri.getHost())
@@ -64,15 +67,30 @@ public class MainActivity extends Activity {
         setContentView(layout);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " SafeAlertAndroid/2");
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) lastTouch = SystemClock.elapsedRealtime();
+            return false;
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!request.isForMainFrame()) return !"https".equalsIgnoreCase(uri.getScheme());
+                if (trusted(uri) && "/native-dial".equals(uri.getPath())) {
+                    String number = uri.getQueryParameter("number");
+                    if (trusted(Uri.parse(view.getUrl() == null ? "" : view.getUrl())) &&
+                        (request.hasGesture() || SystemClock.elapsedRealtime() - lastTouch < 1500)) {
+                        if (number != null && number.matches("\\+?\\d{2,17}"))
+                            openExternal(Uri.fromParts("tel", number, null));
+                        else message("Enter a valid local emergency number.");
+                    }
+                    return true;
+                }
                 if (trusted(uri)) return false;
                 if (request.hasGesture()) openExternal(uri);
                 return true;
@@ -111,7 +129,9 @@ public class MainActivity extends Activity {
         if (!"tel".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme) && !"mailto".equalsIgnoreCase(scheme)) return;
         try {
             startActivity(new Intent("tel".equalsIgnoreCase(scheme) ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, uri));
-        } catch (Exception ex) { message("No application is available for this action."); }
+        } catch (Exception ex) {
+            message("No calling or browser app is available. Open your phone dialer directly.");
+        }
     }
     private void startVoice() {
         web.evaluateJavascript("!!document.getElementById('description')", value -> {
