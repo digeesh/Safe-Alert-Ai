@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -72,8 +73,32 @@ def expire_session(key, record):
     if record and record["status"] == "active" and time.time() >= record["created"] + 3600:
         record.update(status="ended", ended=record["created"] + 3600, location=None)
         put("sessions", key, record)
-        delete("tracking", record["token_hash"])
+        revoke_tracking(record)
     return record
+
+def revoke_tracking(record):
+    for token_hash in {record["token_hash"], *record.get("extra_token_hashes", [])}:
+        delete("tracking", token_hash)
+
+def session_tracking_url(record):
+    # A secret-derived token can be recovered after reload without storing it in plaintext.
+    key = app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    token = hmac.new(key, ("tracking:" + record["id"]).encode(), hashlib.sha256).hexdigest()
+    token_hash = digest(token)
+    if token_hash != record["token_hash"] and token_hash not in record.get("extra_token_hashes", []):
+        # Keep older links valid until the session ends.
+        record.setdefault("extra_token_hashes", []).append(token_hash)
+        put("sessions", record["id"], record)
+        put("tracking", token_hash, {"session": record["id"], "expires": record["created"] + 3600})
+    return public_origin() + "/track#token=" + token
+
+def location_access_token(sid):
+    key = app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    return hmac.new(key, ("location-upload:" + sid).encode(), hashlib.sha256).hexdigest()
 
 def delete(collection, key):
     if firebase_db:
@@ -374,7 +399,7 @@ def owned(sid):
     return record
 
 def public_record(record):
-    return {k: v for k, v in record.items() if k not in ("owner", "token_hash", "request_id")}
+    return {k: v for k, v in record.items() if k not in ("owner", "token_hash", "extra_token_hashes", "request_id")}
 
 @app.post("/api/sos")
 @authenticated
@@ -387,8 +412,13 @@ def sos():
     with db_lock:
         for record in all_records("sessions").values():
             if record["owner"] == g.uid and record["status"] == "active":
-                return jsonify(session=public_record(record), tracking_url=None)
-        sid, token = uid(), secrets.token_urlsafe(32)
+                url = session_tracking_url(record)
+                return jsonify(session=public_record(record), tracking_url=url)
+        sid = uid()
+        key = app.secret_key
+        if isinstance(key, str):
+            key = key.encode()
+        token = hmac.new(key, ("tracking:" + sid).encode(), hashlib.sha256).hexdigest()
         th = digest(token)
         record = {"id": sid, "owner": g.uid, "request_id": rid, "token_hash": th,
                   "created": now(), "status": "active", "category": "Other / Unknown",
@@ -400,10 +430,59 @@ def sos():
     threading.Thread(target=submit_sms, args=(sid, url, g.uid), daemon=True).start()
     return jsonify(session=public_record(record), tracking_url=url), 201
 
+@app.post("/api/sessions/<sid>/tracking-link")
+@authenticated
+def tracking_link(sid):
+    with db_lock:
+        record = owned(sid)
+        if record["status"] != "active":
+            abort(409, "Session ended")
+        return jsonify(tracking_url=session_tracking_url(record))
+
 @app.post("/api/sessions/<sid>/location")
 @authenticated
 def location(sid):
+    return save_location(sid, body(), owned(sid))
+
+@app.post("/api/sessions/<sid>/location-access")
+@authenticated
+def location_access(sid):
+    record = owned(sid)
+    if record["status"] != "active":
+        abort(409, "Session ended")
+    return jsonify(token=location_access_token(sid), expires_in=max(0, record["created"] + 3600 - now()))
+
+def upload_record(data):
+    sid = clean(data.get("session_id"), 32)
+    token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    if not re.fullmatch(r"[a-f0-9]{32}", sid) or not re.fullmatch(r"[a-f0-9]{64}", token) or not hmac.compare_digest(token, location_access_token(sid)):
+        abort(401, "Invalid location access")
+    record = get("sessions", sid)
+    if not record or record["status"] != "active":
+        abort(409, "Session ended")
+    return sid, record
+
+@app.post("/api/location-update")
+def native_location_update():
     data = body()
+    sid, record = upload_record(data)
+    save_location(sid, data, record)
+    return jsonify(ok=True)
+
+@app.post("/api/location-stop")
+def native_location_stop():
+    data = body()
+    sid, record = upload_record(data)
+    with db_lock:
+        record = get("sessions", sid)
+        if not record or record["status"] != "active":
+            abort(409, "Session ended")
+        record.update(status="ended", ended=now(), location=None)
+        put("sessions", sid, record)
+        revoke_tracking(record)
+    return jsonify(ok=True)
+
+def save_location(sid, data, record):
     try:
         lat, lon, accuracy = float(data["lat"]), float(data["lon"]), float(data["accuracy"])
         if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 <= accuracy <= 1000000):
@@ -411,7 +490,9 @@ def location(sid):
     except (KeyError, TypeError, ValueError):
         abort(400, "Invalid location")
     with db_lock:
-        r = owned(sid)
+        r = get("sessions", sid)
+        if not r:
+            abort(404, "Session not found")
         if r["status"] != "active":
             abort(409, "Session ended")
         r["location"] = {"lat": lat, "lon": lon, "accuracy": accuracy, "updated": now()}
@@ -443,7 +524,7 @@ def end(sid):
         r = owned(sid)
         r.update(status="ended", ended=now(), location=None)
         put("sessions", sid, r)
-        delete("tracking", r["token_hash"])
+        revoke_tracking(r)
     return jsonify(session=public_record(r))
 
 @app.get("/api/history")

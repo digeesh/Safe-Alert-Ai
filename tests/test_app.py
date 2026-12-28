@@ -57,6 +57,82 @@ def test_sos_tracking_and_revocation(client):
     assert visitor.post("/api/track", json={"token":token}).status_code == 404
     assert client.get("/api/history").json["sessions"][0]["location_seen"] is True
 
+def test_tracking_link_recovers_after_reload_and_is_revoked(client):
+    register(client)
+    response = client.post("/api/sos", json={"request_id":"one"}).json
+    sid = response["session"]["id"]
+    original = response["tracking_url"]
+    assert client.post("/api/sessions/"+sid+"/tracking-link", json={}).json["tracking_url"] == original
+    assert client.post("/api/sos", json={"request_id":"two"}).json["tracking_url"] == original
+    other = service.app.test_client()
+    register(other, "other@example.com")
+    assert other.post("/api/sessions/"+sid+"/tracking-link", json={}).status_code == 404
+    client.post("/api/sessions/"+sid+"/location", json={"lat":12.5,"lon":77.5,"accuracy":5})
+    client.post("/api/sessions/"+sid+"/location", json={"lat":12.6,"lon":77.6,"accuracy":5})
+    token = original.split("token=")[1]
+    assert other.post("/api/track", json={"token":token}).json["session"]["location"]["lat"] == 12.6
+    client.post("/api/sessions/"+sid+"/end", json={})
+    assert other.post("/api/track", json={"token":token}).status_code == 404
+    assert client.post("/api/sessions/"+sid+"/tracking-link", json={}).status_code == 409
+
+def test_legacy_tracking_links_remain_valid_until_end(client):
+    register(client)
+    response = client.post("/api/sos", json={"request_id":"one"}).json
+    sid = response["session"]["id"]
+    record = service.get("sessions", sid)
+    original_hash = record["token_hash"]
+    legacy_token = "legacy-test-token"
+    record["token_hash"] = service.digest(legacy_token)
+    service.delete("tracking", original_hash)
+    service.put("tracking", record["token_hash"], {"session":sid,"expires":service.now()+3600})
+    service.put("sessions", sid, record)
+    recovered = client.post("/api/sessions/"+sid+"/tracking-link", json={}).json["tracking_url"].split("token=")[1]
+    assert "extra_token_hashes" not in client.get("/api/history").json["sessions"][0]
+    assert client.post("/api/track", json={"token":legacy_token}).status_code == 200
+    assert client.post("/api/track", json={"token":recovered}).status_code == 200
+    client.post("/api/sessions/"+sid+"/end", json={})
+    assert client.post("/api/track", json={"token":legacy_token}).status_code == 404
+    assert client.post("/api/track", json={"token":recovered}).status_code == 404
+
+def test_scoped_native_location_upload_and_stop(client):
+    register(client)
+    response = client.post("/api/sos", json={"request_id":"one"}).json
+    sid = response["session"]["id"]
+    token = client.post("/api/sessions/"+sid+"/location-access", json={}).json["token"]
+    visitor = service.app.test_client()
+    payload = {"session_id":sid,"lat":12.5,"lon":77.5,"accuracy":8}
+    headers = {"Authorization":"Bearer "+token}
+    assert visitor.post("/api/location-update", json=payload).status_code == 401
+    assert visitor.post("/api/location-update", json=payload, headers=headers).json == {"ok":True}
+    tracking_token = response["tracking_url"].split("token=")[1]
+    assert visitor.post("/api/track", json={"token":tracking_token}).json["session"]["location"]["lat"] == 12.5
+    assert visitor.post("/api/location-stop", json={"session_id":sid}, headers=headers).status_code == 200
+    assert visitor.post("/api/location-update", json=payload, headers=headers).status_code == 409
+    assert visitor.post("/api/track", json={"token":tracking_token}).status_code == 404
+
+def test_configured_sms_uses_tracking_link(client, monkeypatch):
+    register(client)
+    contact = client.post("/api/contacts", json={"name":"Friend","phone":"+15551234568"}).json["contacts"][0]
+    client.post("/api/contacts/"+contact["id"]+"/verify", json={})
+    monkeypatch.setattr(service, "MODE", "local")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://safealert.example")
+    monkeypatch.setenv("TWILIO_FROM_NUMBER", "+15551234567")
+    sent = []
+    class Messages:
+        def create(self, **kwargs):
+            sent.append(kwargs)
+            return type("Message", (), {"status":"queued", "sid":"test-message"})()
+    monkeypatch.setattr(service, "twilio_client", lambda: type("Client", (), {"messages":Messages()})())
+    response = client.post("/api/sos", json={"request_id":"one"}).json
+    for _ in range(100):
+        session = client.get("/api/history").json["sessions"][0]
+        if not session["sms_pending"]:
+            break
+        time.sleep(.02)
+    assert sent[0]["to"] == "+15551234568"
+    assert response["tracking_url"] in sent[0]["body"]
+    assert session["notifications"][0]["status"] == "queued"
+
 def test_ownership_and_origin(client):
     register(client)
     sid = client.post("/api/sos", json={"request_id":"one"}).json["session"]["id"]

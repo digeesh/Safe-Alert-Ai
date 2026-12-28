@@ -40,8 +40,27 @@ function dialUrl(number) {
   return /SafeAlert(?:Android|Desktop)\/2/.test(navigator.userAgent)
     ? '/native-dial?number='+encodeURIComponent(number) : 'tel:'+number;
 }
-let config, firebase, currentUser, profile, active, watchId, lastSent=0, locationState='Location not requested', trackingUrl='', tab='dashboard', polling, recognition, dialNumber='', verifiedCount=0;
+let config, firebase, currentUser, profile, active, watchId, lastSent=0, locationState='Location not requested', trackingUrl='', tab='dashboard', polling, locationTimer, recognition, dialNumber='', verifiedCount=0;
 let contactCache=[], primaryContactId=null;
+let nativeLocationSession=null, nativeLocationPending=false, sharingStopped=false;
+const isAndroidApp=()=>/SafeAlertAndroid\/2/.test(navigator.userAgent);
+function stopNativeLocation(){
+  if(isAndroidApp()){
+    window.location.assign('/native-location-stop');
+    nativeLocationSession=null;
+  }
+}
+async function startNativeLocation(sid){
+  if(!isAndroidApp() || nativeLocationSession===sid || nativeLocationPending || document.visibilityState!=='visible') return;
+  nativeLocationPending=true;
+  try{
+    const r=await api('/sessions/'+sid+'/location-access',{});
+    if(active?.id!==sid || document.visibilityState!=='visible') return;
+    nativeLocationSession=sid;
+    window.location.assign('/native-location-start?session='+encodeURIComponent(sid)+'&seconds='+r.expires_in+'#token='+encodeURIComponent(r.token));
+  }catch(_){/* Foreground web tracking remains available. */}
+  finally{nativeLocationPending=false;}
+}
 function cacheContacts(result){
   contactCache=result.contacts;
   primaryContactId=result.primary_id;
@@ -60,6 +79,19 @@ function openSavedContact(){
   window.location.assign(dialUrl(c.phone));
   return true;
 }
+function shareControls(){
+  if(sharingStopped) return '<p class="notice warn">Location sharing stopped. End SOS or enable location again.</p>';
+  const c=savedSosContact();
+  if(!trackingUrl || !c) return '<p class="hint">Select an SOS contact to share the tracking link.</p>';
+  const message='SAFEALERT AI: I activated SOS. Follow my live location here: '+trackingUrl;
+  const native=/SafeAlert(?:Android|Desktop)\/2/.test(navigator.userAgent);
+  const whatsapp='https://wa.me/'+c.phone.replace(/\D/g,'')+'?text='+encodeURIComponent(message);
+  const sms=native?'/native-sms?number='+encodeURIComponent(c.phone)+'&text='+encodeURIComponent(message)
+    :'sms:'+c.phone+(/iPhone|iPad|iPod/.test(navigator.userAgent)?'&body=':'?body=')+encodeURIComponent(message);
+  return '<div class="action-group"><a class="button blue" href="'+esc(whatsapp)+'" '+(native?'':'target="_blank" rel="noopener noreferrer"')+'>Share via WhatsApp</a>'+
+    '<a class="button outline" href="'+esc(sms)+'">Send SMS</a>'+button('Copy tracking link','copy')+'</div>'+
+    '<p class="hint">Opens a message to '+esc(c.name)+'. Review and tap Send. The link updates while location sharing is active.</p>';
+}
 let toastTimer;
 function toast(message) {
   $('#toast').textContent=message; $('#toast').classList.add('show');
@@ -72,7 +104,9 @@ async function api(path, data, method) {
   const signal=typeof AbortSignal!=='undefined' && typeof AbortSignal.timeout==='function'?AbortSignal.timeout(path==='/sos'?8000:20000):undefined;
   const res=await fetch('/api'+path,{method:method || (data === undefined?'GET':'POST'),headers,body:data===undefined?undefined:JSON.stringify(data),signal});
   const result=await res.json().catch(()=>({error:'Unexpected server response'}));
-  if (!res.ok) throw new Error(result.error || 'Request failed');
+  if (!res.ok) {
+    const error=new Error(result.error || 'Request failed');error.status=res.status;throw error;
+  }
   return result;
 }
 function modal(html) {
@@ -112,6 +146,7 @@ function authModal(register=false){
 }
 async function setup(){
   renderStatic(); setTheme(localStorage.getItem('safealert-theme') || 'dark');
+  if(location.pathname==='/track'){await trackingPage();return;}
   try {
     config=await api('/config');
     if(config.mode==='firebase'){
@@ -125,7 +160,6 @@ async function setup(){
     } else {
       try {await loadProfile();} catch(_) {}
     }
-    if(location.pathname==='/track') await trackingPage();
   } catch(e){showError(e);}
 }
 async function loadProfile(){
@@ -142,6 +176,10 @@ async function enterDashboard(){
   const [h,contacts]=await Promise.all([api('/history'),api('/contacts')]);
   cacheContacts(contacts);
   active=h.sessions.find(s=>s.status==='active') || null;
+  if(active){
+    try{trackingUrl=(await api('/sessions/'+active.id+'/tracking-link',{})).tracking_url;}
+    catch(e){trackingUrl='';showError(e);}
+  }
   $('#landing').hidden=true; $('#workspace').hidden=false;
   tab='dashboard'; await renderWorkspace(); window.scrollTo(0,0);
   if(active && !watchId) startWatch();
@@ -153,7 +191,7 @@ function workspaceShell(content){
   const tabs=[['dashboard','Dashboard'],['contacts','Contacts'],['history','History'],['profile','Profile'],['admin','Admin']];
   $('#workspace').innerHTML='<div class="workspace-head"><div><span class="kicker">SAFEALERT WORKSPACE</span><h2>'+esc(tab==='dashboard'?'Welcome, '+(profile?.name || 'Responder'):tabs.find(t=>t[0]===tab)?.[1] || '')+'</h2><p>Emergency assistance workspace</p></div>'+
     button('Sign out','logout')+'</div>'+
-    (config.mode==='demo'?'<div class="notice">Demo mode · SMS is simulated. Calling through your device can place a real call.</div>':!config.sms_configured?'<div class="notice">Device calling is available. SMS alerts are not configured.</div>':'')+
+    (config.mode==='demo'?'<div class="notice">Demo mode · Server SMS is simulated. Device calling and sharing can still work.</div>':!config.sms_configured?'<div class="notice">Share live tracking through WhatsApp or your SMS app after SOS. Automatic SMS is not configured.</div>':'')+
     (config.ephemeral_storage?'<div class="notice warn">This hosted instance uses temporary storage. Accounts and contacts may be lost when the server restarts. Check your SOS contact before relying on it.</div>':'')+
     '<div class="tabs">'+tabs.map(t=>'<button class="tab '+(t[0]===tab?'selected':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('')+'</div>'+content;
 }
@@ -162,6 +200,7 @@ function dashboard(){
   workspaceShell('<div class="dashboard-grid"><div class="panel sos-panel"><span class="kicker">EMERGENCY CONTROL</span><h3>'+(s?'SOS is active':'Activate an SOS alert')+'</h3>'+
     (s?'<div class="sos-button" aria-label="SOS active">'+icon('siren')+'ACTIVE</div><div class="action-group">'+contactCallLink()+button('End emergency session','end','danger')+'</div>':
     '<button class="sos-button" data-action="sos">'+icon('siren')+'SOS</button><p class="hint">'+(savedSosContact()?'Opens the calling app for '+esc(savedSosContact().name)+' · '+esc(savedSosContact().phone)+'.':'Add a contact to enable SOS calling.')+'</p>'+
+    (isAndroidApp()?'<p class="hint">With location and notification permission, Android can share in the background during SOS. Stop sharing from the notification.</p>':'')+
     (!savedSosContact()?'<button class="text-button" data-tab="contacts">Add SOS contact</button>':'')+
     '<button class="text-button" data-action="dial">Open emergency dialer ↗</button>')+
     '</div><div class="panel"><h3>System status</h3><div id="status-lines"></div></div></div>'+
@@ -177,7 +216,8 @@ function dashboard(){
       '<p id="classification" class="hint">'+esc(s.reason || s.category)+'</p><label>Correct category<select id="category">'+categories.map(c=>'<option '+(s.category===c?'selected':'')+'>'+c+'</option>').join('')+'</select></label>'+
       '<div class="action-group">'+button('Save correction','correct')+'</div></div></div>'+
       '<div class="panel" style="margin-top:16px"><h3>Live location</h3><div id="map-area"></div>'+
-      (trackingUrl?'<div class="action-group">'+button('Copy tracking link','copy')+'</div>':'')+
+      '<div class="action-group">'+button('Enable / retry location','retry-location')+'</div>'+
+      shareControls()+
       '<p class="hint">Location updates require permission and an active page. Closing or suspending the page may stop updates. Maps share coordinates with Google. Links expire after one hour.</p></div>':''));
   updateStatus(); if(s){updateDial(); updateMap();}
   api('/contacts').then(r=>{cacheContacts(r);updateStatus();}).catch(()=>{});
@@ -211,9 +251,10 @@ function updateDial(){
 function stopWatch(){
   if(watchId !== undefined){navigator.geolocation.clearWatch(watchId);watchId=undefined;}
   clearInterval(polling); polling=undefined;
+  clearInterval(locationTimer); locationTimer=undefined;
 }
 function startWatch(){
-  if(!active || watchId !== undefined) return;
+  if(!active || sharingStopped || watchId !== undefined) return;
   if(!navigator.geolocation){locationState='Geolocation unavailable';updateStatus();return;}
   locationState='Requesting permission'; updateStatus();
   const sid=active.id;
@@ -225,26 +266,44 @@ function startWatch(){
     lastSent=Date.now();
     try{
       const r=await api('/sessions/'+sid+'/location',{lat:c.latitude,lon:c.longitude,accuracy:c.accuracy});
-      if(active?.id===sid){active.location=r.session.location;locationState='Sharing · '+Math.round(c.accuracy)+' m';updateStatus();updateMap();updateDial();}
+      if(active?.id===sid){active.location=r.session.location;locationState='Sharing · '+Math.round(c.accuracy)+' m';updateStatus();updateMap();updateDial();startNativeLocation(sid);}
     }catch(e){locationState='Location update failed';lastSent=0;updateStatus();showError(e);}
   };
   const failure=err=>{
     locationState=err.code===1?'Permission denied':'Location unavailable';
     updateStatus();updateMap();
   };
-  const options={enableHighAccuracy:true,timeout:15000,maximumAge:10000};
+  const options={enableHighAccuracy:true,timeout:20000,maximumAge:0};
   navigator.geolocation.getCurrentPosition(success,failure,options);
   watchId=navigator.geolocation.watchPosition(success,failure,options);
+  // Some devices only emit watch events when movement is detected.
+  locationTimer=setInterval(()=>{
+    if(active?.id===sid && document.visibilityState==='visible')
+      navigator.geolocation.getCurrentPosition(success,failure,options);
+  },20000);
   polling=setInterval(async()=>{
     if(!active) return;
     try{
       const r=await api('/history');
       const latest=r.sessions.find(s=>s.id===active?.id);
-      if(latest?.status==='ended'){stopWatch();active=null;trackingUrl='';locationState='Session expired';if(tab==='dashboard') dashboard();toast('Emergency session expired.');return;}
+      if(latest?.status==='ended'){stopNativeLocation();stopWatch();active=null;trackingUrl='';locationState='Session expired';if(tab==='dashboard') dashboard();toast('Emergency session ended.');return;}
       if(latest){active.notifications=latest.notifications;active.sms_pending=latest.sms_pending;updateStatus();}
     }catch(_){}
   },10000);
 }
+function retryLocation(){
+  sharingStopped=false;stopWatch();lastSent=0;startWatch();
+}
+function nativeSharingStopped(){
+  sharingStopped=true;nativeLocationSession=null;stopWatch();
+  locationState='Sharing stopped';if(tab==='dashboard' && !$('#workspace').hidden) dashboard();
+  updateStatus();updateMap();
+  toast('Location sharing stopped. Check SOS status in the dashboard.');
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible' && active && !sharingStopped && locationState!=='Permission denied') retryLocation();
+});
+window.addEventListener('online',()=>{if(active && !sharingStopped) retryLocation();});
 async function activate(){
   if(!savedSosContact()){
     modal('<h2>Add an SOS contact</h2><p class="muted">Choose a saved contact to call when you press SOS.</p><div class="action-group">'+button('Manage contacts','manage-contacts','blue')+'</div>');
@@ -255,7 +314,7 @@ async function activate(){
     const pending=api('/sos',{request_id:crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random()});
     openSavedContact();
     const r=await pending;
-    active=r.session; trackingUrl=r.tracking_url || ''; locationState='Requesting permission';lastSent=0;
+    active=r.session; trackingUrl=r.tracking_url || ''; locationState='Requesting permission';lastSent=0;sharingStopped=false;
     dashboard();startWatch();
     $('#emergency-dial-panel').scrollIntoView({behavior:'smooth',block:'start'});
     toast('SOS activated. Confirm the call in your calling app.');
@@ -278,6 +337,7 @@ async function endSession(){
 }
 async function confirmEnd(){
   await api('/sessions/'+active.id+'/end',{});
+  stopNativeLocation();
   stopWatch(); if(recognition) recognition.stop();
   active=null;trackingUrl='';locationState='Location not requested';lastSent=0;
   closeModal();dashboard();toast('Emergency session ended.');
@@ -355,9 +415,12 @@ async function trackingPage(){
       const {session:s}=await api('/track',{token:token||''});
       const l=s.location;
       $('#track-content').innerHTML='<p>Session '+esc(s.id)+' · '+esc(s.status)+'</p><p>'+esc(s.category)+'</p>'+
-        (l?'<p>Updated '+date(l.updated)+'</p><a class="button outline" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps?q='+l.lat+','+l.lon+'">Open location in Google Maps</a>'+
+        (l?'<p>Updated '+date(l.updated)+(Date.now()/1000-l.updated>60?' · Location may be stale':'')+'</p><a class="button outline" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps?q='+l.lat+','+l.lon+'">Open location in Google Maps</a>'+
           '<iframe class="map-frame" title="Live location map" referrerpolicy="no-referrer" src="https://maps.google.com/maps?q='+l.lat+','+l.lon+'&z=15&output=embed"></iframe>':'<p>Waiting for location permission or an update.</p>');
-    }catch(e){$('#track-content').textContent=e.message;clearInterval(trackTimer);}
+    }catch(e){
+      $('#track-content').textContent=e.status===404?'Tracking link expired or session ended.':'Location temporarily unavailable. Retrying…';
+      if(e.status===404) clearInterval(trackTimer);
+    }
   }
   let trackTimer=setInterval(refresh,10000);await refresh();
 }
@@ -376,7 +439,7 @@ document.addEventListener('click',async e=>{
     }
     if(el.dataset.nav){
       e.preventDefault();
-      if(!$('#landing').hidden){}else{stopWatch();home();}
+      if(!$('#landing').hidden){}else{home();}
       document.querySelectorAll('.nav-link').forEach(n=>n.classList.toggle('active',n===el));
       $('#navigation').classList.remove('open');$('#menu-toggle').setAttribute('aria-expanded','false');
       if(el.dataset.nav==='home') window.scrollTo({top:0,behavior:'smooth'});
@@ -419,6 +482,7 @@ document.addEventListener('click',async e=>{
     const action=el.dataset.action;
     if(action==='theme'){setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');return;}
     if(action==='dial'){emergencyDial();return;}
+    if(action==='retry-location'){retryLocation();return;}
     if(action==='manage-contacts'){closeModal();tab='contacts';await renderWorkspace();return;}
     if(action==='enter'){await enterDashboard();return;}
     if(action==='sos'){await activate();return;}
@@ -436,6 +500,8 @@ document.addEventListener('click',async e=>{
       return;
     }
     if(action==='logout'){
+      if(active){try{await api('/sessions/'+active.id+'/end',{});}catch(_){}}
+      stopNativeLocation();
       stopWatch();
       if(firebase) await firebase.signOut(firebase.auth); else await api('/auth/logout',{});
       profile=null;currentUser=null;active=null;trackingUrl='';locationState='Location not requested';

@@ -3,9 +3,13 @@ package ai.safealert.mobile;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.speech.RecognizerIntent;
@@ -26,12 +30,19 @@ import java.util.ArrayList;
 public class MainActivity extends Activity {
     private static final String HOST = "safealert-ai-8bt0.onrender.com";
     private static final String HOME = "https://" + HOST + "/";
-    private static final int LOCATION = 10, AUDIO = 11, VOICE = 12;
+    private static final int LOCATION = 10, AUDIO = 11, VOICE = 12, NOTIFICATIONS = 13;
     private WebView web;
     private GeolocationPermissions.Callback locationCallback;
     private String locationOrigin;
     private PermissionRequest audioRequest;
     private long lastTouch;
+    private String pendingSession, pendingToken;
+    private long pendingSeconds;
+    private final BroadcastReceiver locationStopped = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (web != null) web.evaluateJavascript("if(typeof nativeSharingStopped==='function') nativeSharingStopped()", null);
+        }
+    };
 
     private boolean trusted(Uri uri) {
         return "https".equalsIgnoreCase(uri.getScheme()) && HOST.equalsIgnoreCase(uri.getHost())
@@ -45,6 +56,9 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        IntentFilter stopped = new IntentFilter("ai.safealert.mobile.LOCATION_STOPPED");
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(locationStopped, stopped, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(locationStopped, stopped);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         LinearLayout bar = new LinearLayout(this);
@@ -81,6 +95,42 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!request.isForMainFrame()) return !"https".equalsIgnoreCase(uri.getScheme());
+                if (trusted(uri) && "/native-location-start".equals(uri.getPath())) {
+                    if (trusted(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) {
+                        String sid = uri.getQueryParameter("session");
+                        long seconds = 0;
+                        try { seconds = Long.parseLong(uri.getQueryParameter("seconds")); } catch (Exception ignored) { }
+                        String token = new Uri.Builder().encodedQuery(uri.getEncodedFragment()).build().getQueryParameter("token");
+                        if (sid != null && sid.matches("[a-f0-9]{32}") && token != null && token.matches("[a-f0-9]{64}") &&
+                            seconds > 0 && seconds <= 3600) {
+                            pendingSession = sid; pendingToken = token; pendingSeconds = seconds;
+                            if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+                            else startLocationSharing();
+                        }
+                    }
+                    return true;
+                }
+                if (trusted(uri) && "/native-location-stop".equals(uri.getPath())) {
+                    if (trusted(Uri.parse(view.getUrl() == null ? "" : view.getUrl())))
+                        stopService(new Intent(MainActivity.this, LocationSharingService.class));
+                    return true;
+                }
+                if (trusted(uri) && "/native-sms".equals(uri.getPath())) {
+                    if (trusted(Uri.parse(view.getUrl() == null ? "" : view.getUrl())) &&
+                        (request.hasGesture() || SystemClock.elapsedRealtime() - lastTouch < 1500)) {
+                        String number = uri.getQueryParameter("number");
+                        String body = uri.getQueryParameter("text");
+                        if (number != null && number.matches("\\+\\d{8,15}") && body != null && body.length() <= 1200) {
+                            try {
+                                Intent sms = new Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null));
+                                sms.putExtra("sms_body", body);
+                                startActivity(sms);
+                            } catch (Exception ex) { message("No messaging app is available."); }
+                        } else message("Invalid message or contact number.");
+                    }
+                    return true;
+                }
                 if (trusted(uri) && "/native-dial".equals(uri.getPath())) {
                     String number = uri.getQueryParameter("number");
                     if (trusted(Uri.parse(view.getUrl() == null ? "" : view.getUrl())) &&
@@ -124,9 +174,33 @@ public class MainActivity extends Activity {
         });
         if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
     }
+    private void startLocationSharing() {
+        if (pendingSession == null || pendingToken == null) return;
+        try {
+            Intent service = new Intent(this, LocationSharingService.class);
+            service.putExtra("session", pendingSession);
+            service.putExtra("token", pendingToken);
+            service.putExtra("seconds", pendingSeconds);
+            startForegroundService(service);
+        } catch (Exception ex) {
+            message("Background location could not start. Keep SafeAlert open.");
+            web.evaluateJavascript("nativeLocationSession=null", null);
+        }
+        pendingSession = null; pendingToken = null;
+    }
     private void openExternal(Uri uri) {
         String scheme = uri.getScheme();
         if (!"tel".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme) && !"mailto".equalsIgnoreCase(scheme)) return;
+        if ("https".equalsIgnoreCase(scheme) && "wa.me".equalsIgnoreCase(uri.getHost())) {
+            for (String pkg : new String[]{"com.whatsapp", "com.whatsapp.w4b"}) {
+                try {
+                    Intent chat = new Intent(Intent.ACTION_VIEW, uri);
+                    chat.setPackage(pkg);
+                    startActivity(chat);
+                    return;
+                } catch (Exception ignored) { }
+            }
+        }
         try {
             startActivity(new Intent("tel".equalsIgnoreCase(scheme) ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, uri));
         } catch (Exception ex) {
@@ -165,7 +239,16 @@ public class MainActivity extends Activity {
             else audioRequest.deny();
             audioRequest = null;
         }
+        if (code == NOTIFICATIONS) {
+            if (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) startLocationSharing();
+            else {
+                pendingSession = null; pendingToken = null;
+                message("Allow notifications for background location, or keep SafeAlert open.");
+                web.evaluateJavascript("nativeLocationSession=null", null);
+            }
+        }
     }
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
+    @Override protected void onDestroy() { unregisterReceiver(locationStopped); super.onDestroy(); }
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
 }

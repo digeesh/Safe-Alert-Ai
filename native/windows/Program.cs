@@ -55,6 +55,17 @@ internal sealed class MainForm : Form
             web.CoreWebView2.Settings.UserAgent += " SafeAlertDesktop/2";
             web.CoreWebView2.NavigationStarting += (_, e) =>
             {
+                if (Trusted(e.Uri) && Uri.TryCreate(e.Uri, UriKind.Absolute, out var messageTarget) &&
+                    messageTarget.AbsolutePath == "/native-sms")
+                {
+                    e.Cancel = true;
+                    var query = System.Web.HttpUtility.ParseQueryString(messageTarget.Query);
+                    var number = query["number"] ?? "";
+                    var body = query["text"] ?? "";
+                    if (e.IsUserInitiated && System.Text.RegularExpressions.Regex.IsMatch(number, @"^\+\d{8,15}$") && body.Length <= 1200)
+                        BeginInvoke(new Action(() => OpenExternal("sms:" + number + "?body=" + Uri.EscapeDataString(body))));
+                    return;
+                }
                 if (Trusted(e.Uri) && Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) &&
                     target.AbsolutePath == "/native-dial")
                 {
@@ -90,7 +101,7 @@ internal sealed class MainForm : Form
     private void OpenExternal(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != "https" && uri.Scheme != "tel" && uri.Scheme != "mailto")) return;
+            (uri.Scheme != "https" && uri.Scheme != "tel" && uri.Scheme != "mailto" && uri.Scheme != "sms")) return;
         try { Process.Start(new ProcessStartInfo(value) { UseShellExecute = true }); }
         catch { MessageBox.Show(this, "No calling or browser app is available. Dial the emergency number on your phone directly."); }
     }

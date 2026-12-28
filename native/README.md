@@ -28,4 +28,6 @@ dotnet publish native/windows/SafeAlert.Desktop.csproj -c Release -r win-x64 --s
 
 The GitHub Actions workflow builds both apps when native sources change on main. It publishes binaries to GitHub Releases. Android signing uses the repository Actions secrets `SAFEALERT_ANDROID_KEYSTORE` (base64 PKCS#12) and `SAFEALERT_ANDROID_PASSWORD`. Never commit the private key or password.
 
-The hosted service currently defaults to demo mode. Real SMS requires Firebase and Twilio configuration on the server. No app can automatically dispatch police. Browser location updates may stop when the app is suspended.
+The hosted service uses local accounts. Automatic SMS requires Twilio configuration and verified contacts. WhatsApp and device SMS open a message composer for the user to send a tracking link.
+
+The Android app can continue SOS location sharing in a foreground service while WhatsApp is open. Allow location and notification permissions. An ongoing notification provides a Stop sharing action. Windows and browser tracking require the page to remain active. No app automatically dispatches police.

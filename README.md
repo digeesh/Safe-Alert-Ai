@@ -9,6 +9,15 @@ One Alert. Faster Help. Safer Lives.
 - [Download Windows x64 EXE](https://github.com/digeesh/Safe-Alert-Ai/releases/latest/download/SafeAlert-Windows-x64.exe)
 - [Latest release notes](https://github.com/digeesh/Safe-Alert-Ai/releases/latest)
 
+## Share live location
+
+1. Add a phone number in **Contacts** and select **Set as SOS contact**.
+2. Press **SOS**, then allow location access. On Android, also allow notifications to enable background location sharing.
+3. Choose **Share via WhatsApp** or **Send SMS** in the live location panel. Review the recipient and message, then tap Send in the messaging app.
+4. The recipient opens the tracking link to see updates. End SOS to revoke the link. Android also provides **Stop sharing** in the location notification.
+
+WhatsApp sharing opens a chat with a live SafeAlert tracking link. It does not activate WhatsApp's built-in live-location feature or send a message automatically. Anyone with the link can view the location until the session ends or expires after one hour. Browser and Windows location updates require the page to remain active. Android background sharing requires the updated APK and the permissions above.
+
 The apps require internet access. Windows requires WebView2 Runtime. See [native app instructions](native/README.md) for requirements and build details.
 
 SafeAlert is a responsive emergency-assistance web application with a Flask API, a supervised text classifier, contact management, a live location workspace and an emergency dial pad. The landing artwork is cropped from the supplied reference image.
@@ -38,6 +47,7 @@ The browser requests location permission when SOS starts. Localhost supports geo
 - Optional browser speech recognition fills the text description. Typed input works when speech recognition is unavailable.
 - A TF-IDF and logistic regression classifier suggests a category using a small illustrative training set. Users can correct it. It provides no medical diagnosis or calibrated confidence.
 - SMS submission and delivery statuses are separate. Demo mode simulates submission. Live SMS requires the configuration below.
+- Device SMS and WhatsApp composers work without Twilio. Automatic server SMS requires verified contacts and the Twilio settings below.
 
 ## Configure Firebase
 
